@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daily Check-in</title>
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Check-in">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#1F3A5F">
+<style>
+:root{--bg:#F6F7F9;--card:#fff;--ink:#16202D;--mute:#667385;--line:#D9DEE5;--accent:#1F3A5F;--ok:#1E7A4F;--warn:#B4540A}
+@media (prefers-color-scheme:dark){:root{--bg:#10151C;--card:#18202A;--ink:#E8EDF3;--mute:#8C9AAB;--line:#2A3542;--accent:#7FA6D6;--ok:#5CC08F;--warn:#E8934A}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.4 -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif}
+main{max-width:520px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 20px) 18px calc(env(safe-area-inset-bottom) + 28px)}
+h1{font-size:28px;margin:0 0 4px;letter-spacing:-.02em}
+.sub{color:var(--mute);margin:0 0 22px}
+label{display:block;font-size:14px;color:var(--mute);margin:16px 0 6px}
+input,textarea,select{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;-webkit-appearance:none;appearance:none}
+input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+textarea{min-height:110px;resize:vertical}
+.row{display:flex;gap:12px}.row>div{flex:1}
+.submit{width:100%;margin-top:24px;padding:16px;font:inherit;font-weight:600;color:#fff;background:var(--accent);border:0;border-radius:12px}
+@media (prefers-color-scheme:dark){.submit{color:#10151C}}
+.status{min-height:24px;margin-top:14px;text-align:center;font-size:15px}
+.ok{color:var(--ok)}.warn{color:var(--warn)}
+h2{font-size:15px;color:var(--mute);margin:30px 0 8px;font-weight:600}
+ul{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+li{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:15px}
+li span:last-child{color:var(--mute);white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+  <h1>Today's work</h1>
+  <p class="sub" id="today"></p>
+  <form id="f" autocomplete="off">
+    <label for="date">Date</label>
+    <input type="date" id="date" required>
+    <div class="row">
+      <div><label for="hin">Hours In</label>
+        <input id="hin" type="number" inputmode="decimal" step="any" min="0" required></div>
+      <div><label for="hout">Hours Out</label>
+        <input id="hout" type="number" inputmode="decimal" step="any" min="0" required></div>
+    </div>
+    <label for="cond">Special conditions</label>
+    <select id="cond">
+      <option>None</option>
+      <option>Public Holiday</option>
+      <option>Short Notice Cancellation</option>
+    </select>
+    <label for="notes">Notes</label>
+    <textarea id="notes" placeholder="Anything worth recording?"></textarea>
+    <button class="submit" type="submit">Save check-in</button>
+    <div class="status" id="status" role="status"></div>
+  </form>
+  <h2>Recent entries</h2>
+  <ul id="log"></ul>
+</main>
+<script>
+// ====== CONFIG: paste your Apps Script web app URL and secret ======
+const SCRIPT_URL = "https://dylann813.github.io/Scheduling-Test/";
+const TOKEN = "28291206200519692812200529061969";
+// ===================================================================
+const $ = id => document.getElementById(id);
+const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem(k) || "null") : localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
+const todayStr = () => new Date().toLocaleDateString("en-CA");
+
+$("date").value = todayStr();
+$("today").textContent = new Date().toLocaleDateString(undefined, {weekday:"long", day:"numeric", month:"long"});
+
+function setStatus(msg, cls) { $("status").textContent = msg; $("status").className = "status " + (cls || ""); }
+
+function renderLog() {
+  const log = store("log") || [], q = store("queue") || [];
+  $("log").innerHTML = log.slice(0, 7).map(e =>
+    `<li><span>${esc(e.date)} · ${esc(e.cond)}</span><span>${e.hin}–${e.hout}${q.some(x => x.id === e.id) ? " · waiting" : ""}</span></li>`).join("")
+    || `<li><span>No entries yet</span><span></span></li>`;
+}
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function send(entry) {
+  const r = await fetch(SCRIPT_URL, {
+    method: "POST",
+    headers: {"Content-Type": "text/plain;charset=utf-8"}, // avoids CORS preflight, which Apps Script can't answer
+    body: JSON.stringify({token: TOKEN, ...entry})
+  });
+  const j = await r.json();
+  if (!j.ok) throw new Error(j.error || "Rejected");
+}
+
+async function flush() {
+  let q = store("queue") || [];
+  for (const e of [...q]) {
+    try { await send(e); q = q.filter(x => x.id !== e.id); store("queue", q); }
+    catch { break; }
+  }
+  renderLog();
+  return q.length;
+}
+
+$("f").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const entry = {
+    id: Date.now() + "-" + Math.random().toString(36).slice(2, 7),
+    date: $("date").value,
+    hoursIn: parseFloat($("hin").value), hoursOut: parseFloat($("hout").value),
+    conditions: $("cond").value, notes: $("notes").value.trim()
+  };
+  entry.hin = entry.hoursIn; entry.hout = entry.hoursOut; entry.cond = entry.conditions; // for the local log
+  store("log", [entry, ...(store("log") || [])].slice(0, 30));
+  store("queue", [...(store("queue") || []), entry]);
+  setStatus("Saving…");
+  const left = await flush();
+  if (left) setStatus("Saved on this phone. It will sync when you're online.", "warn");
+  else { setStatus("Saved to your sheet.", "ok"); $("notes").value = ""; $("hin").value = ""; $("hout").value = ""; $("cond").value = "None"; }
+});
+
+window.addEventListener("online", flush);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) flush(); });
+renderLog(); flush();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
